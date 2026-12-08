@@ -82,6 +82,13 @@ class AllocationInput(Input):
     prediction_job: int = Field(gt=0)
 
 
+class DispatchOrderInput(Input):
+    order_key: Code
+    match_code: Code
+    lot: Code
+    prediction_job: int = Field(gt=0)
+
+
 class OpeningInput(Input):
     umpire_ref: Code
     opened_at: AwareDatetime

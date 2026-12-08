@@ -5,8 +5,8 @@
 | 角色 | 操作 |
 |---|---|
 | operator | 录入库存封条证据和抽样数据、排场、算批次回弹、登记开罐和换球事件 |
-| admin | 新增批次和序号罐、签逐盘领用或同盘换球 |
-| viewer | 查罐和批次证据、回弹结果与场次消费链 |
+| admin | 新增批次和序号罐、签逐盘领用或同盘换球、批量排五盘领罐单（含备用位、补货与取消） |
+| viewer | 查罐和批次证据、回弹结果、排单回读与场次消费链 |
 
 ## 当班剧本
 
@@ -21,6 +21,17 @@
 
 seed 预置三场地、三批号、罐封证书以及正常和塌软两组回弹校样。场次、见证和更换由 API 写入。
 
+## 五盘批量排单规则
+
+半决赛和决赛均为五盘制，各需一份通过的同批号回弹资格（同一资格可在多场复用）。批量排单只接受赛前完成封证、封条完好且同批合格的 `match_stock` 罐：
+
+1. `POST /dispatch-orders` 按 `order_key` 幂等排单。同键重试必须保持场次、批号和资格作业一致，否则 409；并发重试由行锁串行化，不产生重复排单或重复占用。
+2. 每盘建立主罐位和备用位两个槽位。合格罐不足五盘时整单拒绝，绝不补发零散罐；主罐五盘全部签发，其余合格罐按盘序占为备用，占不满的备用位记为 `gap` 缺口。
+3. 备用罐在占用期间不能走单罐接口零散发出；已签发（尤其已交裁判开封）的罐锁定原场次，不能再被别的排单或领用占用。
+4. `POST /dispatch-orders/{id}/restock` 处理晚到补货：只把赛前封证完好、同批且未占用的新罐补到仍未发出的备用位，破封罐和热身之后才封证的罐不入选；没有可补罐时拒绝并保留缺口，记录只改未发盘位。
+5. `POST /dispatch-orders/{id}/cancel` 释放全部未发盘位（删除占用锁、槽位置 `cancelled` 并保留记录），已发主罐和裁判见证留在原场次；取消后的空备用位仍可由补货重新填充。
+6. `GET /dispatch-orders/{id}` 回读每盘主罐/备用的罐号、原厂封条、封证编号、槽位状态和开封见证，`GET /matches/{code}/consumption` 回读含替补罐的完整耗用链。
+
 ## 启动
 
 ```sh
@@ -32,7 +43,7 @@ docker compose exec -T backend python -m scripts.seed_demo
 
 `docker compose port gateway 80` 查询网关地址。`GET /health` 检查服务，`GET /openapi.json` 查请求契约。 `POST /auth/login` 接收 `username`、`password` 并返回 Bearer Token。演示账号是 `admin`、`operator`、`viewer`，对应密码为 `admin-wangxu-demo`、`operator-wangxu-demo`、`viewer-wangxu-demo`。
 
-值班人员从 `GET /ball-stock` 核对罐封，`POST /matches` 建场次，`POST /matches/{code}/lot-qualifications` 指定批号，轮询 `GET /jobs/{id}` 后由主管用 `POST /matches/{code}/sets/{set_number}/cans` 按盘发球。裁判填写领用记录的 `/opening` 和 `/incidents`。主管完成 `/replacement` 后，`GET /matches/{code}/consumption` 读该场消耗链。
+值班人员从 `GET /ball-stock` 核对罐封，`POST /matches` 建场次，`POST /matches/{code}/lot-qualifications` 指定批号，轮询 `GET /jobs/{id}` 后由主管用 `POST /dispatch-orders` 一次排五盘主罐和备用位，再从 `GET /dispatch-orders/{id}` 回读每盘备用与缺口；晚到补货走 `/restock`，未发盘位取消走 `/cancel`。旧的单盘接口 `POST /matches/{code}/sets/{set_number}/cans` 仍可用于排单之外的逐盘签发，但不能挪用已占用备用罐。裁判填写领用记录的 `/opening` 和 `/incidents`。主管完成 `/replacement` 后，`GET /matches/{code}/consumption` 读该场消耗链。
 
 | 部件 | 职责 |
 |---|---|
